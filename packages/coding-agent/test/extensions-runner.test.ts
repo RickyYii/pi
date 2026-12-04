@@ -145,7 +145,8 @@ describe("ExtensionRunner", () => {
 			const result = await discoverAndLoadExtensions([], tempDir, tempDir);
 			const runner = new ExtensionRunner(result.extensions, result.runtime, tempDir, sessionManager, modelRegistry);
 			const ui = new HostUi();
-			runner.setUIContext(ui as ExtensionUIContext);
+			// The host only implements the methods this test calls.
+			runner.setUIContext(ui as unknown as ExtensionUIContext);
 
 			const wrapped = runner.getUIContext();
 			wrapped.notify("hello", "info");
@@ -155,12 +156,13 @@ describe("ExtensionRunner", () => {
 
 		it("keeps methods of an object-literal UI", async () => {
 			const seen: string[] = [];
+			// The host only implements the methods this test calls.
 			const ui = {
 				notify(message: string) {
 					seen.push(message);
 				},
 				select: () => Promise.resolve("literal"),
-			} as ExtensionUIContext;
+			} as unknown as ExtensionUIContext;
 			const result = await discoverAndLoadExtensions([], tempDir, tempDir);
 			const runner = new ExtensionRunner(result.extensions, result.runtime, tempDir, sessionManager, modelRegistry);
 			runner.setUIContext(ui);
