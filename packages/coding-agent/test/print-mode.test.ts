@@ -140,6 +140,28 @@ describe("runPrintMode", () => {
 		expect(session.extensionRunner.emit).toHaveBeenCalledWith({ type: "session_shutdown", reason: "quit" });
 	});
 
+	// #12208: text mode already exited 1. JSON mode emitted the error event and then exited 0.
+	it.each(["error", "aborted", "length"] as const)(
+		"returns non-zero in json mode when the assistant stops with %s",
+		async (stopReason) => {
+			const runtimeHost = createRuntimeHost(
+				createAssistantMessage({
+					stopReason,
+					errorMessage: stopReason === "error" ? "invalid api key" : undefined,
+				}),
+			);
+			const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+			const exitCode = await runPrintMode(runtimeHost as unknown as Parameters<typeof runPrintMode>[0], {
+				mode: "json",
+				initialMessage: "Say hello",
+			});
+
+			expect(exitCode).toBe(1);
+			expect(errorSpy).not.toHaveBeenCalled();
+		},
+	);
+
 	// #10799
 	it("warns on stderr and returns non-zero when the response was truncated", async () => {
 		const runtimeHost = createRuntimeHost(createAssistantMessage({ stopReason: "length" }));

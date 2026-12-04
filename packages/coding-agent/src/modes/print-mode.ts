@@ -142,15 +142,19 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 			await session.prompt(message);
 		}
 
-		if (mode === "text") {
-			const state = session.state;
-			const lastMessage = state.messages[state.messages.length - 1];
+		const state = session.state;
+		const lastMessage = state.messages[state.messages.length - 1];
 
-			if (lastMessage?.role === "assistant") {
-				const assistantMsg = lastMessage as AssistantMessage;
+		if (lastMessage?.role === "assistant") {
+			const assistantMsg = lastMessage as AssistantMessage;
+			// Text mode prints the failure. JSON mode already wrote it as an event. Both must exit non-zero (#12208).
+			const failed =
+				assistantMsg.stopReason === "error" ||
+				assistantMsg.stopReason === "aborted" ||
+				assistantMsg.stopReason === "length";
+			if (mode === "text") {
 				if (assistantMsg.stopReason === "error" || assistantMsg.stopReason === "aborted") {
 					console.error(assistantMsg.errorMessage || `Request ${assistantMsg.stopReason}`);
-					exitCode = 1;
 				} else {
 					for (const content of assistantMsg.content) {
 						if (content.type === "text") {
@@ -159,9 +163,11 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 					}
 					if (assistantMsg.stopReason === "length") {
 						console.error("Response was truncated: the model reached its output token limit.");
-						exitCode = 1;
 					}
 				}
+			}
+			if (failed) {
+				exitCode = 1;
 			}
 		}
 
