@@ -217,7 +217,24 @@ describe("schemaToType", () => {
 		expect(schemaToType({ type: "array", prefixItems: [{ type: "string" }, { type: "number" }] })).toBe(
 			"[string, number]",
 		);
+		expect(schemaToType({ type: "array", items: [{ type: "string" }, { type: "number" }] })).toBe("[string, number]");
 		expect(schemaToType({ type: "array" })).toBe("unknown[]");
+	});
+
+	// #10740: draft 2020-12 uses prefixItems for the tuple and items for what additionalItems used to mean.
+	it("renders prefixItems ahead of items", () => {
+		const pair = [{ type: "string" }, { type: "number" }];
+		expect(schemaToType({ type: "array", prefixItems: pair, items: false })).toBe("[string, number]");
+		expect(schemaToType({ type: "array", prefixItems: pair, items: { type: "boolean" } })).toBe(
+			"[string, number, ...boolean[]]",
+		);
+		expect(
+			schemaToType({
+				type: "array",
+				prefixItems: [{ type: "string" }],
+				items: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+			}),
+		).toBe("[string, ...Array<{ id: string; }>]");
 	});
 
 	it("renders types over the budget as unknown", () => {

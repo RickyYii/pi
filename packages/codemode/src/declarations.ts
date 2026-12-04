@@ -240,16 +240,30 @@ function toType(schema: CodemodeJsonSchema, context: SchemaContext): string {
 }
 
 function arrayType(schema: Record<string, unknown>, context: SchemaContext): string {
+	// Draft 2020-12: prefixItems is the tuple. items is the rest element (additionalItems in older drafts),
+	// not a replacement for the tuple. Checking items first turned [string, number] into Array<never>.
+	if (Array.isArray(schema.prefixItems)) {
+		const head = schema.prefixItems.map((item) => toType(item as CodemodeJsonSchema, context));
+		const items = schema.items;
+		if (items === undefined) return head.length > 0 ? `[${head.join(", ")}]` : "unknown[]";
+		if (items === false) return `[${head.join(", ")}]`;
+		if (!Array.isArray(items)) {
+			if (head.length === 0) return `Array<${toType(items as CodemodeJsonSchema, context)}>`;
+			return `[${[...head, `...${restElement(toType(items as CodemodeJsonSchema, context))}`].join(", ")}]`;
+		}
+		if (head.length > 0) return `[${head.join(", ")}]`;
+	}
 	if (schema.items !== undefined && !Array.isArray(schema.items)) {
 		return `Array<${toType(schema.items as CodemodeJsonSchema, context)}>`;
 	}
-	const tuple = Array.isArray(schema.prefixItems)
-		? schema.prefixItems
-		: Array.isArray(schema.items)
-			? schema.items
-			: [];
+	const tuple = Array.isArray(schema.items) ? schema.items : [];
 	if (tuple.length > 0) return `[${tuple.map((item) => toType(item as CodemodeJsonSchema, context)).join(", ")}]`;
 	return "unknown[]";
+}
+
+/** A rest element. A plain name stays `...boolean[]`; anything else is wrapped so the tuple still parses. */
+function restElement(type: string): string {
+	return /^[A-Za-z_$][\w$]*$/.test(type) ? `${type}[]` : `Array<${type}>`;
 }
 
 function descriptionOf(property: unknown): string {
