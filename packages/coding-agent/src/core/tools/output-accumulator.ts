@@ -25,6 +25,11 @@ function byteLength(text: string): number {
 	return Buffer.byteLength(text, "utf-8");
 }
 
+/** True when `text` is not blank. Matches `String.trim`, which truncation treats as a blank line. */
+function hasVisibleContent(text: string): boolean {
+	return text.trim().length > 0;
+}
+
 /**
  * Incrementally tracks streaming output with bounded memory.
  *
@@ -48,6 +53,11 @@ export class OutputAccumulator {
 	private completedLines = 0;
 	private totalLines = 0;
 	private currentLineBytes = 0;
+	private currentLineHasContent = false;
+	// Kept after the line's newline. The live counter resets then, which made the notice say the line was 0 bytes.
+	private lastContentLineBytes = 0;
+	// A whitespace-only line is blank to the notice, but it is still the line when nothing else was printed.
+	private lastCompletedLineBytes = 0;
 	private hasOpenLine = false;
 	private finished = false;
 
@@ -157,8 +167,19 @@ export class OutputAccumulator {
 		}
 	}
 
+	/**
+	 * Byte length of the line a partial-line truncation notice describes.
+	 * An open line reports itself. Once that line ends, including when only blank lines follow, the size stays
+	 * the last non-blank line: the trailing newline must not make the notice say the line is 0 bytes.
+	 */
 	getLastLineBytes(): number {
-		return this.currentLineBytes;
+		if (this.currentLineHasContent || (this.hasOpenLine && this.lastContentLineBytes === 0)) {
+			return this.currentLineBytes;
+		}
+		if (!this.hasOpenLine && this.lastContentLineBytes === 0) {
+			return this.lastCompletedLineBytes;
+		}
+		return this.lastContentLineBytes;
 	}
 
 	private appendDecodedText(text: string): void {
@@ -174,22 +195,41 @@ export class OutputAccumulator {
 			this.trimTail();
 		}
 
-		let newlines = 0;
-		let lastNewline = -1;
-		for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) {
-			newlines++;
-			lastNewline = i;
-		}
-		if (newlines === 0) {
-			this.currentLineBytes += bytes;
-			this.hasOpenLine = true;
-		} else {
-			this.completedLines += newlines;
-			const tail = text.slice(lastNewline + 1);
-			this.currentLineBytes = byteLength(tail);
-			this.hasOpenLine = tail.length > 0;
-		}
+		this.consumeLines(text, bytes);
 		this.totalLines = this.completedLines + (this.hasOpenLine ? 1 : 0);
+	}
+
+	/** Fold `text` into the open line. A newline closes the line and remembers its size before the counter resets. */
+	private consumeLines(text: string, bytes: number): void {
+		let offset = 0;
+		let newline = text.indexOf("\n");
+		if (newline === -1) {
+			this.currentLineBytes += bytes;
+			if (hasVisibleContent(text)) this.currentLineHasContent = true;
+			this.hasOpenLine = true;
+			return;
+		}
+
+		while (newline !== -1) {
+			const segment = text.slice(offset, newline);
+			const lineBytes = this.currentLineBytes + byteLength(segment);
+			const hasContent = this.currentLineHasContent || hasVisibleContent(segment);
+			if (lineBytes > 0) this.lastCompletedLineBytes = lineBytes;
+			if (hasContent) this.lastContentLineBytes = lineBytes;
+			this.completedLines++;
+			this.currentLineBytes = 0;
+			this.currentLineHasContent = false;
+			this.hasOpenLine = false;
+			offset = newline + 1;
+			newline = text.indexOf("\n", offset);
+		}
+
+		const tail = text.slice(offset);
+		if (tail.length > 0) {
+			this.currentLineBytes = byteLength(tail);
+			this.currentLineHasContent = hasVisibleContent(tail);
+			this.hasOpenLine = true;
+		}
 	}
 
 	private trimTail(): void {

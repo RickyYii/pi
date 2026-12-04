@@ -24,7 +24,7 @@ import { createFindToolDefinition, type FindOperations } from "../src/core/tools
 import { createGrepToolDefinition } from "../src/core/tools/grep.ts";
 import { createLsToolDefinition } from "../src/core/tools/ls.ts";
 import { createReadToolDefinition } from "../src/core/tools/read.ts";
-import { truncateHead } from "../src/core/tools/truncate.ts";
+import { formatSize, truncateHead } from "../src/core/tools/truncate.ts";
 import { createWriteToolDefinition } from "../src/core/tools/write.ts";
 import {
 	createEditTool,
@@ -840,6 +840,39 @@ describe("Coding Agent Tools", () => {
 			expect(output).not.toContain("4001");
 		});
 
+		// #10015: the line counter resets when the oversized line's newline is consumed, so the notice said "line is 0B".
+		it("reports the full size of an over-long last line that ends with a newline", async () => {
+			const operations: BashOperations = {
+				exec: async (_command, _cwd, { onData }) => {
+					const data = Buffer.from(`${"a".repeat(60_000)}\n`, "utf-8");
+					for (let i = 0; i < data.length; i += 8192) onData(data.subarray(i, i + 8192));
+					return { exitCode: 0 };
+				},
+			};
+			const bash = createBashTool(testDir, { operations });
+
+			const result = await bash.execute("test-call-long-line-trailing-newline", { command: "node bigline.mjs" });
+			const output = getTextOutput(result);
+
+			expect(result.details?.truncation?.lastLinePartial).toBe(true);
+			expect(output).toContain("(line is 58.6KB)");
+			expect(output).not.toContain("(line is 0B)");
+		});
+
+		it("reports the full size of an over-long last line that has no trailing newline", async () => {
+			const operations: BashOperations = {
+				exec: async (_command, _cwd, { onData }) => {
+					onData(Buffer.from("b".repeat(60_000), "utf-8"));
+					return { exitCode: 0 };
+				},
+			};
+			const bash = createBashTool(testDir, { operations });
+
+			const result = await bash.execute("test-call-long-line-no-newline", { command: "node bigline.mjs" });
+
+			expect(getTextOutput(result)).toContain("(line is 58.6KB)");
+		});
+
 		// #12062: a short line followed by one line far past the limit returned no output at all.
 		it("should show the end of an over-long last line after a short line", async () => {
 			const longLine = `${"y".repeat(219_000)}END`;
@@ -882,6 +915,9 @@ describe("Coding Agent Tools", () => {
 			expect(result.details?.truncation?.lastLinePartial).toBe(true);
 			expect(output).toMatch(/^y+END\r?\n/);
 			expect(output).toMatch(/\[Showing last 50\.0KB of line 2 /);
+			const lineBytes = Buffer.byteLength(`${"y".repeat(length)}END${eol.endsWith("\n") ? eol.slice(0, -1) : ""}`);
+			expect(output).toContain(`(line is ${formatSize(lineBytes)})`);
+			expect(output).not.toContain("(line is 0B)");
 		});
 
 		it("should decode UTF-8 characters split across output chunks", async () => {
