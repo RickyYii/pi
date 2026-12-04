@@ -225,9 +225,12 @@ describe("schemaToType", () => {
 	it("renders prefixItems ahead of items", () => {
 		const pair = [{ type: "string" }, { type: "number" }];
 		expect(schemaToType({ type: "array", prefixItems: pair, items: false })).toBe("[string, number]");
+		expect(schemaToType({ type: "array", prefixItems: pair, items: true })).toBe("[string, number, ...unknown[]]");
 		expect(schemaToType({ type: "array", prefixItems: pair, items: { type: "boolean" } })).toBe(
 			"[string, number, ...boolean[]]",
 		);
+		expect(schemaToType({ type: "array", prefixItems: [], items: false })).toBe("[]");
+		expect(schemaToType({ type: "array", prefixItems: [], items: { type: "boolean" } })).toBe("Array<boolean>");
 		expect(
 			schemaToType({
 				type: "array",
