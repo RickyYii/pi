@@ -162,6 +162,44 @@ describe("runPrintMode", () => {
 		},
 	);
 
+	// #12208: exiting non-zero must not drop the error event the JSON stream already emits.
+	it("writes the error event to stdout in json mode", async () => {
+		const assistant = createAssistantMessage({ stopReason: "error", errorMessage: "invalid api key" });
+		const runtimeHost = createRuntimeHost(assistant);
+		const { session } = runtimeHost;
+		let listener: ((event: { type: "message_end"; message: AssistantMessage }) => void) | undefined;
+		session.subscribe.mockImplementation((fn: typeof listener) => {
+			listener = fn;
+			return () => {};
+		});
+		session.prompt.mockImplementation(async () => {
+			listener?.({ type: "message_end", message: assistant });
+		});
+		const stdout: string[] = [];
+		vi.spyOn(process.stdout, "write").mockImplementation(((chunk, encodingOrCallback, callback) => {
+			stdout.push(String(chunk));
+			const done = typeof encodingOrCallback === "function" ? encodingOrCallback : callback;
+			done?.();
+			return true;
+		}) as typeof process.stdout.write);
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		const exitCode = await runPrintMode(runtimeHost as unknown as Parameters<typeof runPrintMode>[0], {
+			mode: "json",
+			initialMessage: "Say hello",
+		});
+
+		expect(exitCode).toBe(1);
+		expect(errorSpy).not.toHaveBeenCalled();
+		const events = stdout.filter((line) => line.trim().length > 0).map((line) => JSON.parse(line) as unknown);
+		expect(events).toContainEqual(
+			expect.objectContaining({
+				type: "message_end",
+				message: expect.objectContaining({ stopReason: "error", errorMessage: "invalid api key" }),
+			}),
+		);
+	});
+
 	// #10799
 	it("warns on stderr and returns non-zero when the response was truncated", async () => {
 		const runtimeHost = createRuntimeHost(createAssistantMessage({ stopReason: "length" }));
