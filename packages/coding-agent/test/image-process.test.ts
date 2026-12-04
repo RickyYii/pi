@@ -18,6 +18,16 @@ function createTinyBmp1x1Red24bpp(): Buffer {
 	return buffer;
 }
 
+/** PNG signature, an IHDR chunk, and an acTL chunk. The detector rejects animated PNG. */
+function createAnimatedPngHeader(): Buffer {
+	const buffer = Buffer.alloc(8 + 8 + 13 + 4 + 8);
+	buffer.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+	buffer.writeUInt32BE(13, 8);
+	buffer.write("IHDR", 12, "ascii");
+	buffer.write("acTL", 8 + 8 + 13 + 4 + 4, "ascii");
+	return buffer;
+}
+
 function expectPngMagic(base64Data: string): void {
 	const buffer = Buffer.from(base64Data, "base64");
 	expect(buffer[0]).toBe(0x89);
@@ -79,6 +89,19 @@ describe("image processing pipeline", () => {
 		expect(resized.ok).toBe(true);
 		if (!resized.ok) return;
 		expect(resized.mimeType).toBe("image/png");
+	});
+
+	// Animated PNG is not sniffed. A declared inline type is kept instead of being relabeled or converted.
+	it("keeps a declared PNG type for an animated PNG the detector rejects", async () => {
+		const bytes = createAnimatedPngHeader();
+		expect(detectSupportedImageMimeType(bytes)).toBeNull();
+
+		const result = await processImage(bytes, "image/png", { autoResizeImages: false });
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.mimeType).toBe("image/png");
+		expect(result.hints).toEqual([]);
 	});
 
 	it("converts BMP bytes labeled as JPEG instead of keeping the label", async () => {
