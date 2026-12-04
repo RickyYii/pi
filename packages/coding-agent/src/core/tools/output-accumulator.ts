@@ -54,10 +54,11 @@ export class OutputAccumulator {
 	private totalLines = 0;
 	private currentLineBytes = 0;
 	private currentLineHasContent = false;
-	// Kept after the line's newline. The live counter resets then, which made the notice say the line was 0 bytes.
+	// Last non-blank line. A short blank line after it is not the line the notice describes.
 	private lastContentLineBytes = 0;
-	// A whitespace-only line is blank to the notice, but it is still the line when nothing else was printed.
+	// The line most recently closed, including a blank or empty one. The live counter resets at the newline.
 	private lastCompletedLineBytes = 0;
+	private lastCompletedLineHasContent = false;
 	private hasOpenLine = false;
 	private finished = false;
 
@@ -169,17 +170,17 @@ export class OutputAccumulator {
 
 	/**
 	 * Byte length of the line a partial-line truncation notice describes.
-	 * An open line reports itself. Once that line ends, including when only blank lines follow, the size stays
-	 * the last non-blank line: the trailing newline must not make the notice say the line is 0 bytes.
+	 * That is the last line, unless it is blank and no larger than the byte limit: truncation then walks
+	 * back to the last non-blank line. A trailing newline must not make that line look like 0 bytes, and an
+	 * oversized blank line is still the line being shown.
 	 */
 	getLastLineBytes(): number {
-		if (this.currentLineHasContent || (this.hasOpenLine && this.lastContentLineBytes === 0)) {
-			return this.currentLineBytes;
+		const lastLineBytes = this.hasOpenLine ? this.currentLineBytes : this.lastCompletedLineBytes;
+		const lastLineHasContent = this.hasOpenLine ? this.currentLineHasContent : this.lastCompletedLineHasContent;
+		if (!lastLineHasContent && lastLineBytes <= this.maxBytes && this.lastContentLineBytes > 0) {
+			return this.lastContentLineBytes;
 		}
-		if (!this.hasOpenLine && this.lastContentLineBytes === 0) {
-			return this.lastCompletedLineBytes;
-		}
-		return this.lastContentLineBytes;
+		return lastLineBytes;
 	}
 
 	private appendDecodedText(text: string): void {
@@ -214,7 +215,8 @@ export class OutputAccumulator {
 			const segment = text.slice(offset, newline);
 			const lineBytes = this.currentLineBytes + byteLength(segment);
 			const hasContent = this.currentLineHasContent || hasVisibleContent(segment);
-			if (lineBytes > 0) this.lastCompletedLineBytes = lineBytes;
+			this.lastCompletedLineBytes = lineBytes;
+			this.lastCompletedLineHasContent = hasContent;
 			if (hasContent) this.lastContentLineBytes = lineBytes;
 			this.completedLines++;
 			this.currentLineBytes = 0;

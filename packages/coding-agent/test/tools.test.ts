@@ -859,6 +859,76 @@ describe("Coding Agent Tools", () => {
 			expect(output).not.toContain("(line is 0B)");
 		});
 
+		// An oversized blank last line is the line being shown. Falling back to the earlier content line reports 1B.
+		it.each([
+			["open", `x\n${" ".repeat(60_000)}`],
+			["closed", `x\n${" ".repeat(60_000)}\n`],
+		])("reports an oversized blank last line (%s)", async (_kind, text) => {
+			const operations: BashOperations = {
+				exec: async (_command, _cwd, { onData }) => {
+					onData(Buffer.from(text, "utf-8"));
+					return { exitCode: 0 };
+				},
+			};
+			const bash = createBashTool(testDir, { operations });
+
+			const result = await bash.execute("test-call-oversized-blank-last-line", { command: "blank-line" });
+			const output = getTextOutput(result);
+
+			expect(result.details?.truncation?.lastLinePartial).toBe(true);
+			expect(output).toContain("(line is 58.6KB)");
+			expect(output).not.toContain("(line is 1B)");
+		});
+
+		it("reports the size of whitespace-only output", async () => {
+			const operations: BashOperations = {
+				exec: async (_command, _cwd, { onData }) => {
+					onData(Buffer.from(`${" ".repeat(60_000)}\n`, "utf-8"));
+					return { exitCode: 0 };
+				},
+			};
+			const bash = createBashTool(testDir, { operations });
+
+			const result = await bash.execute("test-call-whitespace-only", { command: "spaces" });
+
+			expect(result.details?.truncation?.lastLinePartial).toBe(true);
+			expect(getTextOutput(result)).toContain("(line is 58.6KB)");
+		});
+
+		it("reports the content line when only short blank lines follow it", async () => {
+			const operations: BashOperations = {
+				exec: async (_command, _cwd, { onData }) => {
+					onData(Buffer.from(`${"a".repeat(60_000)}\n\n`, "utf-8"));
+					return { exitCode: 0 };
+				},
+			};
+			const bash = createBashTool(testDir, { operations });
+
+			const result = await bash.execute("test-call-content-then-blanks", { command: "blanks" });
+			const output = getTextOutput(result);
+
+			expect(result.details?.truncation?.lastLinePartial).toBe(true);
+			expect(output).toContain("(line is 58.6KB)");
+			expect(output).not.toContain("(line is 0B)");
+		});
+
+		it("reports the full size when the trailing newline arrives in its own chunk", async () => {
+			const operations: BashOperations = {
+				exec: async (_command, _cwd, { onData }) => {
+					onData(Buffer.from("a".repeat(60_000), "utf-8"));
+					onData(Buffer.from("\n", "utf-8"));
+					return { exitCode: 0 };
+				},
+			};
+			const bash = createBashTool(testDir, { operations });
+
+			const result = await bash.execute("test-call-newline-own-chunk", { command: "split-newline" });
+
+			expect(result.details?.truncation?.lastLinePartial).toBe(true);
+			expect(getTextOutput(result)).toContain("(line is 58.6KB)");
+			expect(getTextOutput(result)).not.toContain("(line is 0B)");
+		});
+
 		it("reports the full size of an over-long last line that has no trailing newline", async () => {
 			const operations: BashOperations = {
 				exec: async (_command, _cwd, { onData }) => {
