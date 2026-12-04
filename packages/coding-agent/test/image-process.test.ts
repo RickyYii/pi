@@ -45,6 +45,52 @@ describe("image processing pipeline", () => {
 		expectPngMagic(result.data);
 	});
 
+	// #12239: a mismatched label is replayed on every turn, so the session stays broken.
+	it("labels PNG, JPEG, GIF, and WebP bytes from their signatures", async () => {
+		const png = Buffer.from(
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
+			"base64",
+		);
+		const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+		const gif = Buffer.from("GIF89a", "ascii");
+		const webp = Buffer.alloc(12);
+		webp.write("RIFF", 0, "ascii");
+		webp.write("WEBP", 8, "ascii");
+
+		const cases: Array<[Uint8Array, string, string]> = [
+			[png, "image/jpeg", "image/png"],
+			[jpeg, "image/png", "image/jpeg"],
+			[gif, "image/jpeg", "image/gif"],
+			[webp, "image/png", "image/webp"],
+		];
+		for (const [bytes, declared, expected] of cases) {
+			const result = await processImage(bytes, declared, { autoResizeImages: false });
+			expect(result.ok).toBe(true);
+			if (!result.ok) return;
+			expect(result.mimeType).toBe(expected);
+		}
+
+		const matching = await processImage(png, "image/png", { autoResizeImages: false });
+		expect(matching.ok).toBe(true);
+		if (!matching.ok) return;
+		expect(matching.mimeType).toBe("image/png");
+
+		const resized = await processImage(png, "image/jpeg");
+		expect(resized.ok).toBe(true);
+		if (!resized.ok) return;
+		expect(resized.mimeType).toBe("image/png");
+	});
+
+	it("converts BMP bytes labeled as JPEG instead of keeping the label", async () => {
+		const result = await processImage(createTinyBmp1x1Red24bpp(), "image/jpeg", { autoResizeImages: false });
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.mimeType).toBe("image/png");
+		expect(result.hints).toContain("[Image converted from image/bmp to image/png.]");
+		expectPngMagic(result.data);
+	});
+
 	it("converts BMP files before auto-resizing", async () => {
 		const result = await processImage(createTinyBmp1x1Red24bpp(), "image/bmp");
 

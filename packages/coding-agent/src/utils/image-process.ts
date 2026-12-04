@@ -1,5 +1,6 @@
 import { convertImageBytesToPng } from "./image-convert.ts";
 import { formatDimensionNote, type ImageResizeOptions, resizeImage } from "./image-resize.ts";
+import { detectSupportedImageMimeType } from "./mime.ts";
 
 export interface ProcessImageOptions {
 	/** Whether to resize images to inline provider limits. Default: true */
@@ -47,9 +48,16 @@ function normalizeSupportedImageMimeType(mimeType: string): string | null {
 }
 
 async function normalizeImage(bytes: Uint8Array, mimeType: string): Promise<NormalizedImage | null> {
-	const normalizedMimeType = normalizeSupportedImageMimeType(mimeType);
-	if (normalizedMimeType) {
-		return { bytes, mimeType: normalizedMimeType };
+	const declared = normalizeSupportedImageMimeType(mimeType);
+	// A tool can label PNG bytes as image/jpeg. Trusting that label makes every later turn fail (#12239).
+	const sniffed = detectSupportedImageMimeType(bytes);
+	const sniffedInline = sniffed === null ? null : normalizeSupportedImageMimeType(sniffed);
+	if (sniffedInline) {
+		return { bytes, mimeType: sniffedInline };
+	}
+	// Unknown bytes keep a declared inline type. BMP (or an unsupported label) is converted below.
+	if (declared && sniffed !== "image/bmp") {
+		return { bytes, mimeType: declared };
 	}
 
 	const pngBytes = await convertImageBytesToPng(bytes);
@@ -60,7 +68,7 @@ async function normalizeImage(bytes: Uint8Array, mimeType: string): Promise<Norm
 	return {
 		bytes: pngBytes,
 		mimeType: "image/png",
-		convertedFrom: baseMimeType(mimeType),
+		convertedFrom: sniffed ?? baseMimeType(mimeType),
 	};
 }
 
