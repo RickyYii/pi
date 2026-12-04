@@ -130,44 +130,90 @@ describe("ExtensionRunner", () => {
 	});
 
 	describe("ui context", () => {
-		// #8829: spreading the UI copied own fields only, so a class lost notify and the other prototype methods.
-		it("keeps methods that live on a class prototype", async () => {
+		// The host only implements the methods each test calls.
+		async function wrap(ui: ExtensionUIContext): Promise<ExtensionUIContext> {
+			const result = await discoverAndLoadExtensions([], tempDir, tempDir);
+			const runner = new ExtensionRunner(result.extensions, result.runtime, tempDir, sessionManager, modelRegistry);
+			runner.setUIContext(ui);
+			return runner.getUIContext();
+		}
+
+		// #8829: a spread dropped prototype methods. Object.create then ran them with the wrapper as this,
+		// so this.notices++ updated the wrapper and a #private getter threw.
+		it("writes scalar state on the host", async () => {
 			class HostUi {
-				seen: string[] = [];
-				notify(message: string): void {
-					this.seen.push(message);
+				notices = 0;
+				notify(): void {
+					this.notices++;
 				}
 				select(): Promise<string> {
 					return Promise.resolve("picked");
 				}
 			}
 
-			const result = await discoverAndLoadExtensions([], tempDir, tempDir);
-			const runner = new ExtensionRunner(result.extensions, result.runtime, tempDir, sessionManager, modelRegistry);
 			const ui = new HostUi();
-			// The host only implements the methods this test calls.
-			runner.setUIContext(ui as unknown as ExtensionUIContext);
-
-			const wrapped = runner.getUIContext();
+			const wrapped = await wrap(ui as unknown as ExtensionUIContext);
 			wrapped.notify("hello", "info");
-			expect(ui.seen).toEqual(["hello"]);
+			expect(ui.notices).toBe(1);
+			expect(wrapped.notify).toBe(wrapped.notify);
 			await expect(wrapped.select("Choose", ["a"])).resolves.toBe("picked");
+		});
+
+		it("reads a private field through the host getter", async () => {
+			class HostUi {
+				#theme = { fg: "red" };
+				label = "before";
+				get theme(): { fg: string } {
+					return this.#theme;
+				}
+				retitle(): void {
+					this.label = "after";
+				}
+				select(): Promise<string> {
+					return Promise.resolve("picked");
+				}
+			}
+
+			const ui = new HostUi();
+			const wrapped = (await wrap(ui as unknown as ExtensionUIContext)) as ExtensionUIContext & {
+				theme: { fg: string };
+				retitle(): void;
+			};
+			expect(wrapped.theme).toEqual({ fg: "red" });
+			wrapped.retitle();
+			expect(ui.label).toBe("after");
+			expect(wrapped.theme).toBe(ui.theme);
+		});
+
+		it("keeps a property that exists only on a proxy get trap", async () => {
+			const brand = Symbol.for("test.child-ui");
+			const host = {
+				notify(): void {},
+				select: () => Promise.resolve("proxy"),
+			};
+			const ui = new Proxy(host, {
+				get(target, prop, receiver) {
+					if (prop === brand) return "child";
+					return Reflect.get(target, prop, receiver);
+				},
+			});
+			expect(Object.hasOwn(ui, brand)).toBe(false);
+
+			const wrapped = await wrap(ui as unknown as ExtensionUIContext);
+			expect((wrapped as ExtensionUIContext & Record<symbol, string>)[brand]).toBe("child");
+			await expect(wrapped.select("Choose", ["a"])).resolves.toBe("proxy");
 		});
 
 		it("keeps methods of an object-literal UI", async () => {
 			const seen: string[] = [];
-			// The host only implements the methods this test calls.
 			const ui = {
 				notify(message: string) {
 					seen.push(message);
 				},
 				select: () => Promise.resolve("literal"),
 			} as unknown as ExtensionUIContext;
-			const result = await discoverAndLoadExtensions([], tempDir, tempDir);
-			const runner = new ExtensionRunner(result.extensions, result.runtime, tempDir, sessionManager, modelRegistry);
-			runner.setUIContext(ui);
 
-			const wrapped = runner.getUIContext();
+			const wrapped = await wrap(ui);
 			wrapped.notify("hello", "info");
 			expect(seen).toEqual(["hello"]);
 			await expect(wrapped.select("Choose", ["a"])).resolves.toBe("literal");

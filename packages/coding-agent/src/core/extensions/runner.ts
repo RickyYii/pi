@@ -581,17 +581,33 @@ export class ExtensionRunner {
 	}
 
 	private wrapUIPromptContext(ui: ExtensionUIContext): ExtensionUIContext {
-		// Spread copies own fields only. A class UI keeps notify and the other methods on its prototype (#8829).
-		const wrapped = Object.create(ui) as ExtensionUIContext;
-		wrapped.select = (title, options, opts) =>
-			this.withUIPrompt("select", title, () => ui.select(title, options, opts));
-		wrapped.confirm = (title, message, opts) =>
-			this.withUIPrompt("confirm", title, () => ui.confirm(title, message, opts));
-		wrapped.input = (title, placeholder, opts) =>
-			this.withUIPrompt("input", title, () => ui.input(title, placeholder, opts));
-		wrapped.editor = (title, prefill) => this.withUIPrompt("editor", title, () => ui.editor(title, prefill));
-		wrapped.custom = (factory, options) => this.withUIPrompt("custom", undefined, () => ui.custom(factory, options));
-		return wrapped;
+		const overrides: Pick<ExtensionUIContext, "select" | "confirm" | "input" | "editor" | "custom"> = {
+			select: (title, options, opts) => this.withUIPrompt("select", title, () => ui.select(title, options, opts)),
+			confirm: (title, message, opts) => this.withUIPrompt("confirm", title, () => ui.confirm(title, message, opts)),
+			input: (title, placeholder, opts) =>
+				this.withUIPrompt("input", title, () => ui.input(title, placeholder, opts)),
+			editor: (title, prefill) => this.withUIPrompt("editor", title, () => ui.editor(title, prefill)),
+			custom: (factory, options) => this.withUIPrompt("custom", undefined, () => ui.custom(factory, options)),
+		};
+		const bound = new Map<PropertyKey, (...args: never[]) => unknown>();
+		// A spread drops prototype methods, getters, and proxy traps. Object.create keeps the lookup but
+		// runs inherited methods with the wrapper as this, so scalar writes miss the host (#8829).
+		return new Proxy(ui, {
+			get(target, prop) {
+				if (Object.hasOwn(overrides, prop)) return overrides[prop as keyof typeof overrides];
+				const value: unknown = Reflect.get(target, prop, target);
+				if (typeof value !== "function") return value;
+				let fn = bound.get(prop);
+				if (!fn) {
+					fn = (value as (...args: never[]) => unknown).bind(target);
+					bound.set(prop, fn);
+				}
+				return fn;
+			},
+			set(target, prop, value) {
+				return Reflect.set(target, prop, value, target);
+			},
+		});
 	}
 
 	private withUIPrompt<T>(kind: UIPromptKind, title: string | undefined, run: () => Promise<T>): Promise<T> {
