@@ -129,6 +129,49 @@ describe("ExtensionRunner", () => {
 		});
 	});
 
+	describe("ui context", () => {
+		// #8829: spreading the UI copied own fields only, so a class lost notify and the other prototype methods.
+		it("keeps methods that live on a class prototype", async () => {
+			class HostUi {
+				seen: string[] = [];
+				notify(message: string): void {
+					this.seen.push(message);
+				}
+				select(): Promise<string> {
+					return Promise.resolve("picked");
+				}
+			}
+
+			const result = await discoverAndLoadExtensions([], tempDir, tempDir);
+			const runner = new ExtensionRunner(result.extensions, result.runtime, tempDir, sessionManager, modelRegistry);
+			const ui = new HostUi();
+			runner.setUIContext(ui as ExtensionUIContext);
+
+			const wrapped = runner.getUIContext();
+			wrapped.notify("hello", "info");
+			expect(ui.seen).toEqual(["hello"]);
+			await expect(wrapped.select("Choose", ["a"])).resolves.toBe("picked");
+		});
+
+		it("keeps methods of an object-literal UI", async () => {
+			const seen: string[] = [];
+			const ui = {
+				notify(message: string) {
+					seen.push(message);
+				},
+				select: () => Promise.resolve("literal"),
+			} as ExtensionUIContext;
+			const result = await discoverAndLoadExtensions([], tempDir, tempDir);
+			const runner = new ExtensionRunner(result.extensions, result.runtime, tempDir, sessionManager, modelRegistry);
+			runner.setUIContext(ui);
+
+			const wrapped = runner.getUIContext();
+			wrapped.notify("hello", "info");
+			expect(seen).toEqual(["hello"]);
+			await expect(wrapped.select("Choose", ["a"])).resolves.toBe("literal");
+		});
+	});
+
 	describe("project_trust", () => {
 		it("continues past undecided handlers and returns the first yes/no decision", async () => {
 			const undecidedPath = path.join(extensionsDir, "undecided.ts");
