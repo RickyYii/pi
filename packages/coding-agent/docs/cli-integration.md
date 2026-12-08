@@ -43,7 +43,7 @@ This is structured event output, not a single JSON result or a constraint on the
 
 All prompts are supplied when the process starts. The process streams events for that run and then exits; it does not accept later commands.
 
-A failed or aborted assistant response appears in the event stream but does not by itself produce a nonzero exit status. Inspect the events when success or failure matters. Pi still exits nonzero if the invocation throws an error.
+Exit status follows print mode. If the run ends with a failed, aborted, or truncated (`length`) assistant response, the response appears in the event stream and the process exits nonzero, including when automatic context-overflow recovery fails. A run that recovers, for example after an automatic retry or a successful overflow compaction, exits 0. Stdout stays JSON Lines only. Pi also exits nonzero if the invocation throws an error.
 
 Streaming `message_update` records contain deltas rather than a growing message snapshot. Assemble live output from the delta events, then replace it with the authoritative message from `message_end`.
 

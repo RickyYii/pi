@@ -27,6 +27,10 @@ export interface PrintModeOptions {
 	initialImages?: ImageContent[];
 }
 
+function isFailedStop(message: AssistantMessage): boolean {
+	return message.stopReason === "error" || message.stopReason === "aborted" || message.stopReason === "length";
+}
+
 /**
  * Run in print (single-shot) mode.
  * Sends prompts to the agent and outputs the result.
@@ -34,6 +38,9 @@ export interface PrintModeOptions {
 export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: PrintModeOptions): Promise<number> {
 	const { mode, messages = [], initialMessage, initialImages } = options;
 	let exitCode = 0;
+	// Final assistant message of the latest run. Overflow recovery removes a failed reply from the
+	// session state, so a failed recovery would otherwise leave no assistant message to judge (#12208).
+	let lastRunAssistant: AssistantMessage | undefined;
 	let session = runtimeHost.session;
 	let unsubscribe: (() => void) | undefined;
 	let unsubscribeBackpressure: (() => void) | undefined;
@@ -83,6 +90,11 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 		unsubscribe?.();
 		unsubscribeBackpressure?.();
 		unsubscribe = session.subscribe((event) => {
+			if (event.type === "agent_end") {
+				lastRunAssistant = event.messages.findLast((message) => message.role === "assistant") as
+					| AssistantMessage
+					| undefined;
+			}
 			if (mode === "json") {
 				writeRawStdout(`${JSON.stringify(toJsonEvent(event))}\n`);
 			}
@@ -148,10 +160,6 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 		if (lastMessage?.role === "assistant") {
 			const assistantMsg = lastMessage as AssistantMessage;
 			// Text mode prints the failure. JSON mode already wrote it as an event. Both must exit non-zero (#12208).
-			const failed =
-				assistantMsg.stopReason === "error" ||
-				assistantMsg.stopReason === "aborted" ||
-				assistantMsg.stopReason === "length";
 			if (mode === "text") {
 				if (assistantMsg.stopReason === "error" || assistantMsg.stopReason === "aborted") {
 					console.error(assistantMsg.errorMessage || `Request ${assistantMsg.stopReason}`);
@@ -166,9 +174,15 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 					}
 				}
 			}
-			if (failed) {
+			if (isFailedStop(assistantMsg)) {
 				exitCode = 1;
 			}
+		} else if (lastRunAssistant && isFailedStop(lastRunAssistant)) {
+			// Failed overflow recovery dropped the failed reply from the state. The run still failed.
+			if (mode === "text") {
+				console.error(lastRunAssistant.errorMessage || `Request ${lastRunAssistant.stopReason}`);
+			}
+			exitCode = 1;
 		}
 
 		return exitCode;
